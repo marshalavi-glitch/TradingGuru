@@ -70,7 +70,7 @@ interface AuditSummary {
 }
 
 export const OfGcContainer: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'matrix' | 'portal' | 'validation'>('matrix');
+  const [viewMode, setViewMode] = useState<'portal' | 'matrix' | 'validation'>('portal');
   const [instrument, setInstrument] = useState<string>('1'); // 1 = NIFTY-I
   const [selectedDate, setSelectedDate] = useState<string>('2026-11-30');
   const [interval, setInterval] = useState<string>('5');
