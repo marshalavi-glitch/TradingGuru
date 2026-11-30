@@ -5,16 +5,63 @@ import http from 'http';
 const UPSTREAM_HOST = '15.235.193.44';
 const UPSTREAM_PORT = 443;
 
-// In-memory cache for transformed static assets
+// In-memory caches for static assets and API deduplication
 const assetCache = new Map();
-let latestChartCache = null;
-let lastChartFetchTime = 0;
+const apiCache = new Map(); // key -> { timestamp, data, contentType, statusCode, headers }
+
+// Cache TTL: 3.5 seconds for chart and ladder (prevents multiple clients from creating duplicate requests)
+const CACHE_TTL_MS = 3500;
 
 /**
- * Generic HTTPS forwarder to 15.235.193.44
+ * Human-Browser Header Profile
+ * Exactly replicates a genuine Google Chrome 130 on Windows 10/11
+ */
+function getStealthBrowserHeaders(remotePath, req) {
+  const isHtml = remotePath === '/' || remotePath.startsWith('/?');
+  const isApi = remotePath.startsWith('/api/');
+
+  return {
+    'Host': UPSTREAM_HOST,
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
+    'Accept': isHtml 
+      ? 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7'
+      : (req.headers['accept'] || 'application/json, text/plain, */*'),
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'identity', // prevent double gzip overhead
+    'Sec-Ch-Ua': '"Chromium";v="130", "Google Chrome";v="130", "Not?A_Brand";v="99"',
+    'Sec-Ch-Ua-Mobile': '?0',
+    'Sec-Ch-Ua-Platform': '"Windows"',
+    'Sec-Fetch-Dest': isHtml ? 'document' : 'empty',
+    'Sec-Fetch-Mode': isHtml ? 'navigate' : 'cors',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-User': isHtml ? '?1' : undefined,
+    'Referer': `https://${UPSTREAM_HOST}/?show`,
+    'Origin': `https://${UPSTREAM_HOST}`,
+    'Connection': 'keep-alive',
+    'Upgrade-Insecure-Requests': isHtml ? '1' : undefined,
+    ...(req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {})
+  };
+}
+
+/**
+ * Forward request with human-browser stealth profile and deduplication
  */
 function forwardToUpstream(remotePath, req, res, options = {}) {
-  const { transform, isBinary = false, contentTypeOverride = null } = options;
+  const { transform, contentTypeOverride = null, useCache = false } = options;
+
+  // 1. Check API deduplication cache (only for GET requests without transform)
+  if (useCache && req.method === 'GET') {
+    const cached = apiCache.get(remotePath);
+    if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
+      res.writeHead(cached.statusCode, cached.headers);
+      return res.end(cached.data);
+    }
+  }
+
+  const headers = getStealthBrowserHeaders(remotePath, req);
+
+  // Clean undefined headers
+  Object.keys(headers).forEach(k => headers[k] === undefined && delete headers[k]);
 
   const requestOptions = {
     hostname: UPSTREAM_HOST,
@@ -22,64 +69,65 @@ function forwardToUpstream(remotePath, req, res, options = {}) {
     path: remotePath,
     method: req.method,
     rejectUnauthorized: false,
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-      'Accept': req.headers['accept'] || '*/*',
-      'Accept-Language': 'en-US,en;q=0.9',
-      ...(req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {}),
-      ...(req.headers['authorization'] ? { 'Authorization': req.headers['authorization'] } : {})
-    }
+    headers
   };
 
   const remoteReq = https.request(requestOptions, (remoteRes) => {
-    // Strip framing and CSP restrictions
-    const headers = { ...remoteRes.headers };
-    delete headers['x-frame-options'];
-    delete headers['content-security-policy'];
-    delete headers['x-content-security-policy'];
-    delete headers['strict-transport-security'];
+    // Strip framing and security restrictions
+    const outHeaders = { ...remoteRes.headers };
+    delete outHeaders['x-frame-options'];
+    delete outHeaders['content-security-policy'];
+    delete outHeaders['x-content-security-policy'];
+    delete outHeaders['strict-transport-security'];
 
     if (contentTypeOverride) {
-      headers['content-type'] = contentTypeOverride;
+      outHeaders['content-type'] = contentTypeOverride;
     }
 
-    // Allow embedding in iframes from any origin
-    headers['Access-Control-Allow-Origin'] = '*';
-    headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS, PUT, DELETE';
-    headers['Access-Control-Allow-Headers'] = '*';
+    outHeaders['Access-Control-Allow-Origin'] = '*';
+    outHeaders['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS, PUT, DELETE';
+    outHeaders['Access-Control-Allow-Headers'] = '*';
 
-    // Handle Server-Sent Events (SSE) for /api/depth/stream
+    // Handle Server-Sent Events (SSE)
     if (remoteRes.headers['content-type']?.includes('text/event-stream')) {
-      res.writeHead(remoteRes.statusCode || 200, headers);
+      res.writeHead(remoteRes.statusCode || 200, outHeaders);
       remoteRes.pipe(res);
       return;
     }
 
-    if (transform) {
-      const chunks = [];
-      remoteRes.on('data', chunk => chunks.push(chunk));
-      remoteRes.on('end', () => {
-        try {
-          const rawBuffer = Buffer.concat(chunks);
+    const chunks = [];
+    remoteRes.on('data', chunk => chunks.push(chunk));
+    remoteRes.on('end', () => {
+      try {
+        const rawBuffer = Buffer.concat(chunks);
+        let finalBuffer = rawBuffer;
+
+        if (transform) {
           const rawText = rawBuffer.toString('utf8');
           const transformed = transform(rawText, req);
-          const outBuffer = Buffer.from(transformed, 'utf8');
-          headers['content-length'] = outBuffer.length;
-          // Set caching for modified static assets
-          if (remotePath.includes('/assets/')) {
-            headers['cache-control'] = 'public, max-age=86400';
-          }
-          res.writeHead(remoteRes.statusCode || 200, headers);
-          res.end(outBuffer);
-        } catch (err) {
-          console.error('[OF GC Router] Transform error:', err);
-          res.status(500).json({ error: 'Transform error', message: err.message });
+          finalBuffer = Buffer.from(transformed, 'utf8');
+          outHeaders['content-length'] = finalBuffer.length;
         }
-      });
-    } else {
-      res.writeHead(remoteRes.statusCode || 200, headers);
-      remoteRes.pipe(res);
-    }
+
+        // Cache response for deduplication
+        if (useCache && req.method === 'GET' && remoteRes.statusCode === 200) {
+          apiCache.set(remotePath, {
+            timestamp: Date.now(),
+            data: finalBuffer,
+            statusCode: remoteRes.statusCode,
+            headers: outHeaders
+          });
+        }
+
+        res.writeHead(remoteRes.statusCode || 200, outHeaders);
+        res.end(finalBuffer);
+      } catch (err) {
+        console.error('[OF GC Router] Processing error:', err);
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Processing error', message: err.message });
+        }
+      }
+    });
   });
 
   remoteReq.on('error', (err) => {
@@ -116,7 +164,7 @@ export function setupOfGcRoutes(app) {
       method: 'GET',
       rejectUnauthorized: false,
       timeout: 5000,
-      headers: { 'User-Agent': 'Mozilla/5.0' }
+      headers: getStealthBrowserHeaders('/api/bootstrap', req)
     };
 
     const pingReq = https.request(options, (pingRes) => {
@@ -150,7 +198,6 @@ export function setupOfGcRoutes(app) {
   });
 
   // 2. Portal HTML (Exact 1:1 Live Mirror)
-  // Rewrites asset references to load through /api/of-gc/portal/assets/*
   router.get('/portal', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '?show';
     const remotePath = `/${queryString.startsWith('?') ? queryString : `?${queryString}`}`;
@@ -165,13 +212,12 @@ export function setupOfGcRoutes(app) {
     });
   });
 
-  // 3. Portal Assets (JS bundle rewrite & static caching)
+  // 3. Portal Assets (In-memory cached forever)
   router.get('/portal/assets/:filename', (req, res) => {
     const filename = req.params.filename;
     const isJs = filename.endsWith('.js');
     const isCss = filename.endsWith('.css');
 
-    // Check memory cache
     if (assetCache.has(filename)) {
       const cached = assetCache.get(filename);
       res.writeHead(200, {
@@ -187,8 +233,6 @@ export function setupOfGcRoutes(app) {
       transform: (content) => {
         let transformed = content;
         if (isJs) {
-          // Rewrite internal API calls in JS bundle so they point to /api/of-gc/remote/
-          // Handles fetch(`/api/...`), fetch('/api/...'), fetch("/api/...")
           transformed = content
             .replace(/`\/api\//g, '`/api/of-gc/remote/')
             .replace(/'\/api\//g, "'/api/of-gc/remote/")
@@ -197,7 +241,6 @@ export function setupOfGcRoutes(app) {
           const buf = Buffer.from(transformed, 'utf8');
           assetCache.set(filename, { contentType: 'application/javascript; charset=utf-8', buffer: buf });
         } else if (isCss) {
-          // Rewrite font URLs in CSS to /api/of-gc/portal/assets/
           transformed = content.replace(/\/assets\//g, '/api/of-gc/portal/assets/');
           const buf = Buffer.from(transformed, 'utf8');
           assetCache.set(filename, { contentType: 'text/css; charset=utf-8', buffer: buf });
@@ -207,48 +250,48 @@ export function setupOfGcRoutes(app) {
     });
   });
 
-  // 4. Remote API Proxy (Handles all internal calls made by the proxied portal bundle)
+  // 4. Remote API Proxy with 3.5s Deduplication
   router.all('/remote/*', (req, res) => {
     const remoteApiPath = req.url.replace('/remote', '/api');
-    forwardToUpstream(remoteApiPath, req, res);
+    forwardToUpstream(remoteApiPath, req, res, { useCache: true });
   });
 
-  // 5. Native Dashboard JSON Endpoints (Preserves 100% exact numerical and structural data)
+  // 5. Native Dashboard JSON Endpoints with 3.5s Deduplication
   router.get('/bootstrap', (req, res) => {
-    forwardToUpstream('/api/bootstrap', req, res);
+    forwardToUpstream('/api/bootstrap', req, res, { useCache: true });
   });
 
   router.get('/chart', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const defaultParams = queryString ? queryString : '?instrument=1&date=2026-11-30&minutes=5&priceStep=5';
-    forwardToUpstream(`/api/chart${defaultParams}`, req, res);
+    forwardToUpstream(`/api/chart${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/ladder', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const defaultParams = queryString ? queryString : '?instrument=1&date=2026-11-30&minutes=5';
-    forwardToUpstream(`/api/flow/ladder${defaultParams}`, req, res);
+    forwardToUpstream(`/api/flow/ladder${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/options-flow', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const defaultParams = queryString ? queryString : '?date=2026-11-30&minutes=5';
-    forwardToUpstream(`/api/options/flow${defaultParams}`, req, res);
+    forwardToUpstream(`/api/options/flow${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/options-strikes', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const defaultParams = queryString ? queryString : '?date=2026-11-30';
-    forwardToUpstream(`/api/options/strikes${defaultParams}`, req, res);
+    forwardToUpstream(`/api/options/strikes${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/strategy-debates', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
     const defaultParams = queryString ? queryString : '?date=2026-11-30';
-    forwardToUpstream(`/api/strategy-debates${defaultParams}`, req, res);
+    forwardToUpstream(`/api/strategy-debates${defaultParams}`, req, res, { useCache: true });
   });
 
-  // 6. Data Validation & Audit Inspector Endpoint
+  // 6. Data Validation Endpoint
   router.get('/validate', async (req, res) => {
     const instrument = req.query.instrument || '1';
     const date = req.query.date || '2026-11-30';
@@ -263,7 +306,7 @@ export function setupOfGcRoutes(app) {
       path,
       method: 'GET',
       rejectUnauthorized: false,
-      headers: { 'User-Agent': 'Mozilla/5.0' }
+      headers: getStealthBrowserHeaders(path, req)
     };
 
     https.get(options, (remoteRes) => {
@@ -310,7 +353,6 @@ export function setupOfGcRoutes(app) {
             const levelCount = hasLevels ? c.levels.length : 0;
             runningCumDelta += (c.delta || 0);
 
-            // Audit fields
             auditSummary.fieldAudits.ohlc.checked++;
             if (c.open !== undefined && c.high !== undefined && c.low !== undefined && c.close !== undefined) {
               auditSummary.fieldAudits.ohlc.matching++;
@@ -390,7 +432,5 @@ export function setupOfGcRoutes(app) {
     });
   });
 
-  // Mount router under /api/of-gc
   app.use('/api/of-gc', router);
-  console.log('[OF GC Router] Mounted dedicated Order Flow GoCharting replication router at /api/of-gc');
 }
