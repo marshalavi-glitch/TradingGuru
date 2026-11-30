@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   Activity, RefreshCw, ExternalLink, ShieldCheck, CheckCircle2, 
-  Maximize2, Minimize2, Eye, Table, Database, AlertCircle, BarChart3, Clock, ArrowUpRight
+  Maximize2, Minimize2, Eye, Table, Database, AlertCircle, BarChart3, Clock, ArrowUpRight,
+  ChevronRight, ChevronLeft, Sliders
 } from 'lucide-react';
 import { getBackendHttpUrlSync } from '../utils/tvStreamer';
 
@@ -78,6 +79,10 @@ export const OfGcContainer: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
   
+  // Option to Expand Profiles (Volume Profile, Delta Profile, TPO Market Profile)
+  const [expandProfiles, setExpandProfiles] = useState<boolean>(false);
+  const [profileColumnMode, setProfileColumnMode] = useState<'both' | 'volume' | 'delta'>('both');
+
   // Data for Native Footprint Matrix
   const [chartData, setChartData] = useState<{
     instrument: any;
@@ -94,7 +99,10 @@ export const OfGcContainer: React.FC = () => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const backendUrl = getBackendHttpUrlSync() || '';
-  const portalUrl = `${backendUrl}/api/of-gc/portal?show`;
+  // In portal mode, ?show triggers compact single chart; without ?show, it loads the full workspace with expandable profiles
+  const portalUrl = expandProfiles 
+    ? `${backendUrl}/api/of-gc/portal` 
+    : `${backendUrl}/api/of-gc/portal?show`;
 
   // Fetch chart data for Native Matrix view
   const fetchChartData = async () => {
@@ -171,27 +179,6 @@ export const OfGcContainer: React.FC = () => {
     }
   };
 
-  // Format scaled values with K for thousands
-  const formatVol = (val: number | null | undefined): string => {
-    if (val === null || val === undefined) return '0';
-    const scaled = Math.round(val / 10);
-    if (Math.abs(scaled) >= 1000) {
-      return (scaled / 1000).toFixed(1) + 'K';
-    }
-    return scaled.toLocaleString();
-  };
-
-  const formatDelta = (val: number | null | undefined): string => {
-    if (val === null || val === undefined) return '0';
-    const scaled = Math.round(val / 10);
-    return scaled > 0 ? `+${scaled.toLocaleString()}` : scaled.toLocaleString();
-  };
-
-  const formatNumber = (num: number | null | undefined): string => {
-    if (num === null || num === undefined) return '0';
-    return Math.round(num / 10).toLocaleString();
-  };
-
   // Compute cumulative deltas across all candles
   const displayedCandles = useMemo(() => {
     if (!chartData || !chartData.candles) return [];
@@ -207,7 +194,7 @@ export const OfGcContainer: React.FC = () => {
 
   // All distinct price levels across the visible window
   const visibleCandlesSlice = useMemo(() => {
-    return displayedCandles.slice(-12); // Show last 12 candles like the screenshot
+    return displayedCandles.slice(-12);
   }, [displayedCandles]);
 
   const priceLevels = useMemo(() => {
@@ -221,6 +208,75 @@ export const OfGcContainer: React.FC = () => {
     });
     return Array.from(set).sort((a, b) => b - a); // Highest price top
   }, [visibleCandlesSlice]);
+
+  // Session Profile calculations (Volume Profile, Delta Profile, POC, VAH, VAL)
+  const sessionProfileStats = useMemo(() => {
+    if (!chartData || !chartData.candles || chartData.candles.length === 0) return null;
+    const priceMap = new Map<number, { buyVol: number; sellVol: number; totalVol: number; delta: number }>();
+    let grandTotalVol = 0;
+
+    chartData.candles.forEach(c => {
+      (c.levels || []).forEach(l => {
+        if (!priceMap.has(l.price)) {
+          priceMap.set(l.price, { buyVol: 0, sellVol: 0, totalVol: 0, delta: 0 });
+        }
+        const item = priceMap.get(l.price)!;
+        const buy = Math.round((l.buyVolume || 0) / 10);
+        const sell = Math.round((l.sellVolume || 0) / 10);
+        item.buyVol += buy;
+        item.sellVol += sell;
+        item.totalVol += (buy + sell);
+        item.delta += (buy - sell);
+        grandTotalVol += (buy + sell);
+      });
+    });
+
+    const rows = Array.from(priceMap.entries()).map(([price, d]) => ({
+      price,
+      ...d
+    })).sort((a, b) => b.price - a.price);
+
+    if (rows.length === 0) return null;
+
+    let maxVol = 0;
+    let maxDeltaAbs = 0;
+    let pocPrice = rows[0].price;
+    rows.forEach(r => {
+      if (r.totalVol > maxVol) {
+        maxVol = r.totalVol;
+        pocPrice = r.price;
+      }
+      if (Math.abs(r.delta) > maxDeltaAbs) {
+        maxDeltaAbs = Math.abs(r.delta);
+      }
+    });
+
+    // 70% Value Area
+    const targetVaVol = grandTotalVol * 0.70;
+    const sortedByVol = [...rows].sort((a, b) => b.totalVol - a.totalVol);
+    let accum = 0;
+    const vaPrices = new Set<number>();
+    for (const r of sortedByVol) {
+      accum += r.totalVol;
+      vaPrices.add(r.price);
+      if (accum >= targetVaVol) break;
+    }
+
+    const vaPricesArray = Array.from(vaPrices).sort((a, b) => a - b);
+    const val = vaPricesArray[0] || pocPrice;
+    const vah = vaPricesArray[vaPricesArray.length - 1] || pocPrice;
+
+    return {
+      rows,
+      maxVol,
+      maxDeltaAbs,
+      pocPrice,
+      vah,
+      val,
+      grandTotalVol,
+      priceMap
+    };
+  }, [chartData]);
 
   return (
     <div 
@@ -295,7 +351,7 @@ export const OfGcContainer: React.FC = () => {
               backgroundColor: '#22c55e',
               boxShadow: '0 0 6px #22c55e'
             }} />
-            <span>LIVE 15.235.193.44 (?show) · 4s</span>
+            <span>LIVE 15.235.193.44 · 4s</span>
           </div>
         </div>
 
@@ -367,6 +423,30 @@ export const OfGcContainer: React.FC = () => {
 
         {/* Right: Controls & Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {/* Option to Expand Profiles Button */}
+          <button
+            onClick={() => setExpandProfiles(!expandProfiles)}
+            title="Expand Volume Profile, Delta Profile, and TPO Market Profile"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '4px 11px',
+              borderRadius: '4px',
+              fontSize: '11px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              backgroundColor: expandProfiles ? '#d97706' : '#1e293b',
+              color: expandProfiles ? '#ffffff' : '#f59e0b',
+              border: expandProfiles ? '1px solid #f59e0b' : '1px solid rgba(245, 158, 11, 0.4)',
+              boxShadow: expandProfiles ? '0 0 10px rgba(245, 158, 11, 0.35)' : 'none',
+              transition: 'all 0.2s ease'
+            }}
+          >
+            <BarChart3 size={13} />
+            <span>{expandProfiles ? '✓ Profiles Expanded' : '📊 Expand Profiles'}</span>
+          </button>
+
           {viewMode === 'matrix' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: '#94a3b8' }}>
               <span>Interval:</span>
@@ -449,23 +529,58 @@ export const OfGcContainer: React.FC = () => {
       {/* 2. Main Content Area */}
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden', display: 'flex' }}>
         
-        {/* VIEW 1: Exact 1:1 Live Portal Mirror */}
+        {/* VIEW 1: 1:1 Live Portal Mirror (Compact or Expanded with Profiles Workspace) */}
         {viewMode === 'portal' && (
-          <iframe
-            ref={iframeRef}
-            src={portalUrl}
-            title="OF GC Live Orderflow Portal"
-            style={{
-              width: '100%',
-              height: '100%',
-              border: 'none',
-              backgroundColor: '#0c0e12'
-            }}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-          />
+          <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+            {expandProfiles && (
+              <div style={{
+                padding: '6px 14px',
+                backgroundColor: 'rgba(217, 119, 6, 0.15)',
+                borderBottom: '1px solid rgba(217, 119, 6, 0.3)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '11px',
+                color: '#fbbf24'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <BarChart3 size={14} />
+                  <span><strong>Full Workspace Mode Active:</strong> Expanded Session Profiles, Delta Profiles, and Market Profiles available in the workspace drawer below.</span>
+                </div>
+                <button
+                  onClick={() => setExpandProfiles(false)}
+                  style={{
+                    backgroundColor: 'transparent',
+                    border: '1px solid #d97706',
+                    color: '#fbbf24',
+                    borderRadius: '3px',
+                    padding: '2px 8px',
+                    cursor: 'pointer',
+                    fontSize: '10px',
+                    fontWeight: 600
+                  }}
+                >
+                  Return to Compact (?show)
+                </button>
+              </div>
+            )}
+            <iframe
+              ref={iframeRef}
+              src={portalUrl}
+              key={portalUrl}
+              title="OF GC Live Orderflow Portal"
+              style={{
+                width: '100%',
+                flex: 1,
+                border: 'none',
+                backgroundColor: '#0c0e12'
+              }}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+            />
+          </div>
         )}
 
-        {/* VIEW 2: Synchronized Native Footprint Matrix */}
+        {/* VIEW 2: Synchronized Native Footprint Matrix + Expandable Profiles */}
         {viewMode === 'matrix' && (
           <div style={{ 
             width: '100%', 
@@ -504,9 +619,35 @@ export const OfGcContainer: React.FC = () => {
                   <span style={{ color: '#64748b', marginRight: '6px' }}>Candles:</span>
                   <span style={{ color: '#cbd5e1' }}>{chartData?.candles?.length || 0}</span>
                 </div>
+                {sessionProfileStats && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <span style={{ color: '#ca8a04', fontWeight: 700 }}>POC: {sessionProfileStats.pocPrice}</span>
+                    <span style={{ color: '#38bdf8' }}>VAH: {sessionProfileStats.vah}</span>
+                    <span style={{ color: '#38bdf8' }}>VAL: {sessionProfileStats.val}</span>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <button
+                  onClick={() => setExpandProfiles(!expandProfiles)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '11px',
+                    padding: '3px 8px',
+                    borderRadius: '4px',
+                    backgroundColor: expandProfiles ? '#d97706' : '#1e293b',
+                    color: expandProfiles ? '#ffffff' : '#fbbf24',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <BarChart3 size={12} />
+                  <span>{expandProfiles ? 'Hide Profiles Panel' : 'Show Profiles Panel'}</span>
+                </button>
+
                 <span style={{
                   fontSize: '10px',
                   fontWeight: 700,
@@ -531,8 +672,156 @@ export const OfGcContainer: React.FC = () => {
               overflow: 'auto',
               minWidth: '850px'
             }}>
-              {/* Matrix Columns */}
-              <div style={{ display: 'flex', flex: 1, padding: '16px 8px 0 8px', gap: '4px', justifyContent: 'flex-end' }}>
+              {/* Matrix Columns with optional Profiles Section */}
+              <div style={{ display: 'flex', flex: 1, padding: '16px 8px 0 8px', gap: '8px', justifyContent: 'flex-end' }}>
+                
+                {/* A. Expanded Profiles Panel (Session Volume & Delta Profile aligned with price levels) */}
+                {expandProfiles && sessionProfileStats && (
+                  <div style={{
+                    width: '320px',
+                    minWidth: '320px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    backgroundColor: '#12151c',
+                    border: '1px solid #232938',
+                    borderRadius: '4px',
+                    padding: '8px',
+                    marginRight: '8px'
+                  }}>
+                    {/* Profiles Header */}
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: '1px solid #232938',
+                      paddingBottom: '6px',
+                      marginBottom: '8px'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <BarChart3 size={14} color="#f59e0b" />
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#f59e0b' }}>Session Profiles</span>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '4px' }}>
+                        {(['both', 'volume', 'delta'] as const).map(m => (
+                          <button
+                            key={m}
+                            onClick={() => setProfileColumnMode(m)}
+                            style={{
+                              padding: '2px 6px',
+                              fontSize: '10px',
+                              borderRadius: '3px',
+                              border: profileColumnMode === m ? '1px solid #38bdf8' : '1px solid #334155',
+                              backgroundColor: profileColumnMode === m ? '#0284c7' : '#1e293b',
+                              color: '#ffffff',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {m.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Top Header Placeholder to align with candle wicks */}
+                    <div style={{ height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '10px', color: '#64748b', padding: '0 4px', marginBottom: '6px' }}>
+                      <span>Price</span>
+                      <span>Volume at Price · Delta Profile</span>
+                    </div>
+
+                    {/* Profile rows for every price level */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 }}>
+                      {priceLevels.map(p => {
+                        const prof = sessionProfileStats.priceMap.get(p);
+                        const isPoc = p === sessionProfileStats.pocPrice;
+                        const isVah = p === sessionProfileStats.vah;
+                        const isVal = p === sessionProfileStats.val;
+                        const isVa = p >= sessionProfileStats.val && p <= sessionProfileStats.vah;
+
+                        if (!prof) {
+                          return (
+                            <div key={p} style={{ height: '24px', display: 'flex', alignItems: 'center', padding: '0 4px', fontSize: '10px', color: '#475569' }}>
+                              <span>{p}</span>
+                            </div>
+                          );
+                        }
+
+                        const volRatio = sessionProfileStats.maxVol > 0 ? (prof.totalVol / sessionProfileStats.maxVol) : 0;
+                        const deltaRatio = sessionProfileStats.maxDeltaAbs > 0 ? (Math.abs(prof.delta) / sessionProfileStats.maxDeltaAbs) : 0;
+
+                        return (
+                          <div
+                            key={p}
+                            style={{
+                              height: '24px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '0 4px',
+                              fontSize: '10px',
+                              backgroundColor: isPoc ? 'rgba(245, 158, 11, 0.25)' : isVa ? 'rgba(56, 189, 248, 0.08)' : '#161922',
+                              border: isPoc ? '1px solid #f59e0b' : isVah ? '1px solid #38bdf8' : isVal ? '1px solid #38bdf8' : '1px solid #232836',
+                              borderRadius: '2px',
+                              position: 'relative',
+                              overflow: 'hidden'
+                            }}
+                            title={`Price: ${p} | Vol: ${prof.totalVol.toLocaleString()} | Delta: ${prof.delta > 0 ? '+' : ''}${prof.delta.toLocaleString()} ${isPoc ? '(POC)' : ''} ${isVah ? '(VAH)' : ''} ${isVal ? '(VAL)' : ''}`}
+                          >
+                            {/* Volume Profile Background Bar */}
+                            {(profileColumnMode === 'both' || profileColumnMode === 'volume') && (
+                              <div
+                                style={{
+                                  position: 'absolute',
+                                  left: 0,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: `${Math.round(volRatio * 65)}%`,
+                                  backgroundColor: isPoc ? 'rgba(245, 158, 11, 0.45)' : isVa ? 'rgba(56, 189, 248, 0.28)' : 'rgba(148, 163, 184, 0.15)',
+                                  zIndex: 1,
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                            )}
+
+                            {/* Delta Profile Right-aligned Bar */}
+                            {(profileColumnMode === 'both' || profileColumnMode === 'delta') && (
+                              <div
+                                style={{
+                                  position: 'absolute',
+                                  right: 0,
+                                  top: '2px',
+                                  bottom: '2px',
+                                  width: `${Math.round(deltaRatio * 30)}%`,
+                                  backgroundColor: prof.delta >= 0 ? 'rgba(34, 197, 94, 0.5)' : 'rgba(239, 68, 68, 0.5)',
+                                  zIndex: 1,
+                                  pointerEvents: 'none'
+                                }}
+                              />
+                            )}
+
+                            {/* Price Label with POC/VAH/VAL Tag */}
+                            <div style={{ zIndex: 2, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <span style={{ fontWeight: 700, color: isPoc ? '#f59e0b' : isVa ? '#e2e8f0' : '#94a3b8' }}>{p}</span>
+                              {isPoc && <span style={{ fontSize: '9px', padding: '1px 3px', borderRadius: '2px', backgroundColor: '#d97706', color: '#ffffff', fontWeight: 800 }}>POC</span>}
+                              {isVah && !isPoc && <span style={{ fontSize: '9px', padding: '1px 3px', borderRadius: '2px', backgroundColor: '#0284c7', color: '#ffffff', fontWeight: 800 }}>VAH</span>}
+                              {isVal && !isPoc && <span style={{ fontSize: '9px', padding: '1px 3px', borderRadius: '2px', backgroundColor: '#0284c7', color: '#ffffff', fontWeight: 800 }}>VAL</span>}
+                            </div>
+
+                            {/* Numbers */}
+                            <div style={{ zIndex: 2, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10px' }}>
+                              <span style={{ color: '#cbd5e1', fontWeight: 600 }}>{prof.totalVol.toLocaleString()}</span>
+                              <span style={{ color: prof.delta >= 0 ? '#4ade80' : '#f87171', fontWeight: 700, minWidth: '38px', textAlign: 'right' }}>
+                                {prof.delta > 0 ? `+${prof.delta}` : prof.delta}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* B. Footprint Columns */}
                 {visibleCandlesSlice.map((candle, cIdx) => {
                   const d = new Date(candle.time * 1000);
                   const timeLabel = d.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour12: false, hour: '2-digit', minute: '2-digit' });
@@ -563,16 +852,13 @@ export const OfGcContainer: React.FC = () => {
                         justifyContent: 'center',
                         marginBottom: '6px'
                       }}>
-                        {/* Upper wick */}
                         <div style={{ width: '2px', height: '10px', backgroundColor: isGreenCandle ? '#22c55e' : '#ef4444' }} />
-                        {/* Candle Mini Body */}
                         <div style={{
                           width: '12px',
                           height: '14px',
                           backgroundColor: isGreenCandle ? '#22c55e' : '#ef4444',
                           borderRadius: '1px'
                         }} />
-                        {/* Lower wick */}
                         <div style={{ width: '2px', height: '10px', backgroundColor: isGreenCandle ? '#22c55e' : '#ef4444' }} />
                       </div>
 
@@ -598,18 +884,15 @@ export const OfGcContainer: React.FC = () => {
                           const sellFormatted = sellScaled >= 1000 ? (sellScaled / 1000).toFixed(1) + 'K' : String(sellScaled);
                           const buyFormatted = buyScaled >= 1000 ? (buyScaled / 1000).toFixed(1) + 'K' : String(buyScaled);
 
-                          // Imbalance & delta coloring matching exact reference screenshot
-                          let cellBg = '#272b35'; // Neutral
+                          let cellBg = '#272b35';
                           let cellBorder = '1px solid #333845';
                           let textColor = '#cbd5e1';
 
                           if (lvl.imbalance && lvl.imbalance >= 0.5) {
-                            // Aggressive buying
                             cellBg = '#16a34a';
                             cellBorder = '1px solid #22c55e';
                             textColor = '#ffffff';
                           } else if (lvl.imbalance && lvl.imbalance <= -0.5) {
-                            // Aggressive selling
                             cellBg = '#dc2626';
                             cellBorder = '1px solid #ef4444';
                             textColor = '#ffffff';
@@ -653,7 +936,7 @@ export const OfGcContainer: React.FC = () => {
                 })}
               </div>
 
-              {/* Bottom Multi-Row Statistics Table (Exact replica of screenshot) */}
+              {/* Bottom Multi-Row Statistics Table */}
               <div style={{ 
                 borderTop: '2px solid #282f3d', 
                 backgroundColor: '#0c0e12',
@@ -663,7 +946,7 @@ export const OfGcContainer: React.FC = () => {
               }}>
                 {/* 1. Delta Row */}
                 <div style={{ display: 'flex', height: '26px', borderBottom: '1px solid #1c2230', alignItems: 'center' }}>
-                  <div style={{ width: '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
+                  <div style={{ width: expandProfiles ? '328px' : '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
                     Delta
                   </div>
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
@@ -696,7 +979,7 @@ export const OfGcContainer: React.FC = () => {
 
                 {/* 2. Cum Δ Row */}
                 <div style={{ display: 'flex', height: '26px', borderBottom: '1px solid #1c2230', alignItems: 'center' }}>
-                  <div style={{ width: '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
+                  <div style={{ width: expandProfiles ? '328px' : '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
                     Cum Δ
                   </div>
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
@@ -729,7 +1012,7 @@ export const OfGcContainer: React.FC = () => {
 
                 {/* 3. Volume Row */}
                 <div style={{ display: 'flex', height: '26px', borderBottom: '1px solid #1c2230', alignItems: 'center' }}>
-                  <div style={{ width: '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
+                  <div style={{ width: expandProfiles ? '328px' : '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
                     Volume
                   </div>
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
@@ -761,7 +1044,7 @@ export const OfGcContainer: React.FC = () => {
 
                 {/* 4. COT H Row */}
                 <div style={{ display: 'flex', height: '26px', borderBottom: '1px solid #1c2230', alignItems: 'center' }}>
-                  <div style={{ width: '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
+                  <div style={{ width: expandProfiles ? '328px' : '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
                     COT H
                   </div>
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
@@ -795,7 +1078,7 @@ export const OfGcContainer: React.FC = () => {
 
                 {/* 5. COT L Row */}
                 <div style={{ display: 'flex', height: '26px', borderBottom: '1px solid #1c2230', alignItems: 'center' }}>
-                  <div style={{ width: '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
+                  <div style={{ width: expandProfiles ? '328px' : '80px', paddingLeft: '8px', fontSize: '11px', fontWeight: 700, color: '#94a3b8' }}>
                     COT L
                   </div>
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
@@ -812,7 +1095,7 @@ export const OfGcContainer: React.FC = () => {
                             alignItems: 'center',
                             justifyContent: 'center',
                             backgroundColor: '#1a202c',
-                            border: '1px solid #ca8a04', // Yellow border as in screenshot
+                            border: '1px solid #ca8a04',
                             color: '#4ade80',
                             fontSize: '11px',
                             fontWeight: 700,
@@ -828,7 +1111,7 @@ export const OfGcContainer: React.FC = () => {
 
                 {/* 6. Sub-Delta Row */}
                 <div style={{ display: 'flex', height: '24px', borderBottom: '1px solid #1c2230', alignItems: 'center' }}>
-                  <div style={{ width: '80px' }} />
+                  <div style={{ width: expandProfiles ? '328px' : '80px' }} />
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
                     {visibleCandlesSlice.map(c => {
                       const scaledDelta = Math.round(c.delta / 10);
@@ -859,7 +1142,7 @@ export const OfGcContainer: React.FC = () => {
 
                 {/* 7. Timestamp Row */}
                 <div style={{ display: 'flex', height: '24px', alignItems: 'center', backgroundColor: '#090b0e' }}>
-                  <div style={{ width: '80px' }} />
+                  <div style={{ width: expandProfiles ? '328px' : '80px' }} />
                   <div style={{ display: 'flex', flex: 1, justifyContent: 'flex-end', gap: '4px', paddingRight: '8px' }}>
                     {visibleCandlesSlice.map(c => {
                       const d = new Date(c.time * 1000);
