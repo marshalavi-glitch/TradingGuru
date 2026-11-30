@@ -38,6 +38,7 @@ import { LoginScreen, getStoredAuthUser, clearStoredAuthUser, isUserAdmin, AUTH_
 import { UserManagementModal } from './components/UserManagementModal';
 import { HomeContainer } from './components/HomeContainer';
 import { AlgoTradeContainer } from './components/AlgoTradeContainer';
+import { OfGcContainer } from './components/OfGcContainer';
 import { HomeBottomWidgets } from './components/HomeBottomWidgets';
 import { WATCHLIST_DATA } from './data/watchlistData';
 
@@ -47,7 +48,7 @@ export type TabType =
   | 'betur_scan' | 'scanner' | 'options' | 'signals' | 'doji' | 'doji_novol' 
   | 'hourly_updates' | 'backtest_results' 
   | 'nr7_breakout' 
-  | 'cvd_adv' | 'heatmap' | 'market_profile' | 'pro_market_profile' | 'trial' | 'mp_3day_pattern' | 'footprint_chart' | 'high_beta' | 'manual_trades' | 'algo_trade' | 'sr_breakout' | 'test' | 'test2';
+  | 'of_gc' | 'cvd_adv' | 'heatmap' | 'market_profile' | 'pro_market_profile' | 'trial' | 'mp_3day_pattern' | 'footprint_chart' | 'high_beta' | 'manual_trades' | 'algo_trade' | 'sr_breakout' | 'test' | 'test2';
 
 interface TabItem {
   id: TabType;
@@ -98,6 +99,7 @@ const TOOL_GROUPS: ToolGroup[] = [
   {
     name: 'Flow',
     items: [
+      { id: 'of_gc', label: 'OF GC' },
       { id: 'footprint_chart', label: 'Footprint' }
     ]
   },
@@ -158,6 +160,7 @@ const TABS_LIST: TabItem[] = [
   { id: 'mp_3day_pattern', label: '🏛️ MP - 3 Day Pattern', color: '#ec4899', badge: 'NEW' },
   { id: 'high_beta', label: '🚀 High Beta Trades', color: '#f97316' },
   { id: 'footprint_chart', label: '👣 Footprint', color: '#34d399' },
+  { id: 'of_gc', label: '📊 OF GC', color: '#06b6d4', badge: 'LIVE' },
   { id: 'cvd_adv', label: '📊 CVD / ADV', color: '#60a5fa' },
   { id: 'heatmap', label: '🔥 Heat Map', color: '#f87171' },
   { id: 'scanner', label: '🔍 Scanner', color: '#3b82f6' },
@@ -1381,6 +1384,10 @@ function App() {
         ) : activeTab === 'high_beta' ? (
           <TabErrorBoundary tabName="High Beta Trades">
             <HighBetaTradesContainer />
+          </TabErrorBoundary>
+        ) : activeTab === 'of_gc' ? (
+          <TabErrorBoundary tabName="OF GC">
+            <OfGcContainer />
           </TabErrorBoundary>
         ) : activeTab === 'footprint_chart' ? (
           <TabErrorBoundary tabName="Footprint">

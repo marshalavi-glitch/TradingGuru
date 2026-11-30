@@ -26,6 +26,7 @@ import {
   exportOrderFlowCsvString
 } from './orderflow_reporter.js';
 import { getBeturScanData, saveBeturScanData } from './betur_scanner.js';
+import { setupOfGcRoutes } from './of_gc_router.js';
 
 const startTelegramTradeIdeasEngine = () => {};
 const getCachedTradeIdeas = () => ({ items: [] });
@@ -2809,10 +2810,8 @@ wss.on('connection', (ws, req) => {
       if (payload.type === 'subscribe') {
         const { symbol, timeframe } = payload;
         
-        if (!symbol || !timeframe) {
-          ws.send(JSON.stringify({ type: 'error', message: 'Symbol and timeframe are required.' }));
-          return;
-        }
+        if (!symbol) symbol = 'NSE:NIFTY';
+        if (!timeframe || typeof timeframe !== 'string') timeframe = '5';
 
         const subKey = `${symbol}_${timeframe}`;
         // Clean up previous subscription for this specific symbol+timeframe if already running
@@ -5291,6 +5290,7 @@ app.get('/api/orderflow-report/export-excel', requireAdminRole, async (req, res)
 // MARSHALL AUTONOMOUS STRATEGY EXECUTION ENGINE (ALGO TRADING)
 // ============================================================================
 setupAlgoTradeRoutes(app, fetchFreshCandles, getRealtimeLtp, scannerCache, wss);
+setupOfGcRoutes(app);
 
 // GET /api/orderflow-report/export-csv - Download complete CSV report (.csv)
 app.get('/api/orderflow-report/export-csv', requireAdminRole, (req, res) => {
