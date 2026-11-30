@@ -806,11 +806,24 @@ function App() {
 
   const { lastPrice, priceChange, priceChangePct } = useMemo(() => {
     if (!candles || candles.length === 0) {
-      return { lastPrice: 25244.30, priceChange: -143.10, priceChangePct: -0.56 };
+      return { lastPrice: 0, priceChange: 0, priceChangePct: 0 };
     }
     const last = candles[candles.length - 1];
-    const prev = candles.length > 1 ? candles[candles.length - 2].close : last.open;
     const ltp = last.close;
+
+    // Search backwards for the last candle of the previous trading session (official previous day's close)
+    const todayStr = new Date((last.time as number) * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    let prevDayClose: number | null = null;
+    for (let i = candles.length - 2; i >= 0; i--) {
+      const c = candles[i];
+      const dayStr = new Date((c.time as number) * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      if (dayStr !== todayStr) {
+        prevDayClose = c.close;
+        break;
+      }
+    }
+
+    const prev = prevDayClose ?? (candles.length > 1 ? candles[0].open : last.open);
     const chg = ltp - prev;
     const chgPct = prev ? (chg / prev) * 100 : 0;
     return { lastPrice: ltp, priceChange: chg, priceChangePct: chgPct };

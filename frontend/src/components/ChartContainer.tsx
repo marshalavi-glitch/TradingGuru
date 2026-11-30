@@ -589,6 +589,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         borderColor: isDark ? 'rgba(255, 255, 255, 0.08)' : '#e0e3eb',
         timeVisible: true,
         secondsVisible: false,
+        rightOffset: 12,
         tickMarkFormatter: (time: number, tickMarkType: number) => {
           const d = new Date(time * 1000);
           // 0: Year, 1: Month, 2: DayOfMonth, 3: Time, 4: TimeWithSeconds
@@ -1034,33 +1035,34 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         }
       }
 
-      // Calculate and set daily-anchored VWAP
+      // Calculate and set daily-anchored VWAP (anchored strictly to the active session to eliminate cross-day diagonal artifacts)
       if (vwapSeriesRef.current) {
         try {
-          let currentDayStr = '';
+          const lastCandle = sortedCandles[sortedCandles.length - 1];
+          const latestDayStr = lastCandle
+            ? new Date((lastCandle.time as number) * 1000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+            : '';
+
           let cumulativeVolume = 0;
           let cumulativePriceVolume = 0;
+          const vwapData: { time: Time; value: number }[] = [];
 
-          const vwapData = sortedCandles.map((c) => {
+          for (const c of sortedCandles) {
             const date = new Date((c.time as number) * 1000);
             const dayStr = date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-            if (dayStr !== currentDayStr) {
-              currentDayStr = dayStr;
-              cumulativeVolume = 0;
-              cumulativePriceVolume = 0;
+            if (dayStr === latestDayStr) {
+              const ohlcPrice = (c.open + c.high + c.low + c.close) / 4;
+              const vol = typeof c.volume === 'number' && !isNaN(c.volume) ? c.volume : 0;
+              cumulativePriceVolume += ohlcPrice * vol;
+              cumulativeVolume += vol;
+
+              vwapData.push({
+                time: ((c.time as number) + IST_OFFSET_SECONDS) as Time,
+                value: cumulativeVolume > 0 ? cumulativePriceVolume / cumulativeVolume : ohlcPrice
+              });
             }
-
-            const ohlcPrice = (c.open + c.high + c.low + c.close) / 4;
-            const vol = typeof c.volume === 'number' && !isNaN(c.volume) ? c.volume : 0;
-            cumulativePriceVolume += ohlcPrice * vol;
-            cumulativeVolume += vol;
-
-            return {
-              time: ((c.time as number) + IST_OFFSET_SECONDS) as Time,
-              value: cumulativeVolume > 0 ? cumulativePriceVolume / cumulativeVolume : ohlcPrice
-            };
-          });
+          }
 
           const lastVwap = vwapData[vwapData.length - 1];
           const lastVwapTime = lastVwap ? (lastVwap.time as number) : null;
@@ -1155,7 +1157,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
           const visibleBars = Math.min(total, 70);
           chartRef.current?.timeScale().setVisibleLogicalRange({
             from: Math.max(0, total - visibleBars),
-            to: total + 4,
+            to: total + 12,
           });
         }
         lastSymbolTimeframeRef.current = currentKey;
