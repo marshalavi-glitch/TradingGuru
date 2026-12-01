@@ -158,7 +158,6 @@ function forwardToUpstream(remotePath, req, res, options = {}) {
     if (!res.headersSent) {
       res.status(502).json({
         error: 'Upstream gateway error',
-        target: `https://${UPSTREAM_HOST}${remotePath}`,
         message: err.message
       });
     }
@@ -199,7 +198,7 @@ export function setupOfGcRoutes(app) {
         try { bootstrap = JSON.parse(data); } catch (e) {}
         res.json({
           status: 'online',
-          upstream: UPSTREAM_HOST,
+          upstream: 'OF GC Feed',
           latencyMs,
           statusCode: pingRes.statusCode,
           bootstrapAvailable: !!bootstrap,
@@ -212,7 +211,7 @@ export function setupOfGcRoutes(app) {
     pingReq.on('error', (err) => {
       res.status(502).json({
         status: 'offline',
-        upstream: UPSTREAM_HOST,
+        upstream: 'OF GC Feed',
         error: err.message
       });
     });
@@ -343,7 +342,7 @@ export function setupOfGcRoutes(app) {
 
           const auditSummary = {
             verifiedAt: new Date().toISOString(),
-            sourceHost: UPSTREAM_HOST,
+            sourceHost: 'OF GC Master Feed',
             endpoint: path,
             instrument: chart.instrument?.name || 'NIFTY-I',
             date: chart.date,

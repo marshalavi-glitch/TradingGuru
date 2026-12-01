@@ -390,7 +390,7 @@ export const OfGcContainer: React.FC = () => {
               backgroundColor: '#22c55e',
               boxShadow: '0 0 6px #22c55e'
             }} />
-            <span>LIVE 15.235.193.44 · 4s</span>
+            <span>LIVE FEED · 4s</span>
           </div>
         </div>
 
@@ -1316,7 +1316,7 @@ export const OfGcContainer: React.FC = () => {
                     Upstream Data Integrity & Numerical Match Inspector
                   </h3>
                   <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#94a3b8' }}>
-                    Comparing live incoming records from <strong>https://15.235.193.44</strong> against Trading Guru display pipeline.
+                    Comparing live incoming records from <strong>OF GC Master Feed</strong> against Trading Guru display pipeline.
                   </p>
                 </div>
               </div>
