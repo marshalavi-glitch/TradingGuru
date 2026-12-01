@@ -4,7 +4,7 @@ import {
   Maximize2, Minimize2, Eye, Table, Database, AlertCircle, BarChart3, Clock, ArrowUpRight,
   ChevronRight, ChevronLeft, Sliders
 } from 'lucide-react';
-import { getBackendHttpUrlSync } from '../utils/tvStreamer';
+import { getBackendHttpUrl, getBackendHttpUrlSync } from '../utils/tvStreamer';
 
 interface CandleLevel {
   price: number;
@@ -72,7 +72,8 @@ interface AuditSummary {
 export const OfGcContainer: React.FC = () => {
   const [viewMode, setViewMode] = useState<'portal' | 'matrix' | 'validation'>('portal');
   const [instrument, setInstrument] = useState<string>('1'); // 1 = NIFTY-I
-  const [selectedDate, setSelectedDate] = useState<string>('2026-11-30');
+  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }));
+  const [availableDates, setAvailableDates] = useState<string[]>([]);
   const [interval, setInterval] = useState<string>('5');
   const [priceStep, setPriceStep] = useState<string>('5');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -98,14 +99,48 @@ export const OfGcContainer: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
-  const backendUrl = getBackendHttpUrlSync() || '';
+  const [backendUrl, setBackendUrl] = useState<string>(() => getBackendHttpUrlSync() || '');
+
+  // Resolve active backend URL asynchronously (handles Hugging Face static host -> Cloudflare/LT tunnel)
+  useEffect(() => {
+    let mounted = true;
+    getBackendHttpUrl().then((resolved) => {
+      if (mounted && resolved) {
+        setBackendUrl(resolved);
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
+  // Load bootstrap session dates when backendUrl is ready
+  useEffect(() => {
+    if (!backendUrl) return;
+    let mounted = true;
+    fetch(`${backendUrl}/api/of-gc/bootstrap`)
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!mounted || !data) return;
+        const dates = data?.instruments?.[0]?.dates || [];
+        if (dates.length > 0) {
+          setAvailableDates([...dates].reverse());
+        }
+        const latestDate = data.today || dates[dates.length - 1];
+        if (latestDate) {
+          setSelectedDate(latestDate);
+        }
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, [backendUrl]);
+
   // In portal mode, ?show triggers compact single chart; without ?show, it loads the full workspace with expandable profiles
-  const portalUrl = expandProfiles 
-    ? `${backendUrl}/api/of-gc/portal` 
-    : `${backendUrl}/api/of-gc/portal?show`;
+  const portalUrl = backendUrl
+    ? (expandProfiles ? `${backendUrl}/api/of-gc/portal` : `${backendUrl}/api/of-gc/portal?show`)
+    : '';
 
   // Fetch chart data for Native Matrix view
   const fetchChartData = async () => {
+    if (!backendUrl) return;
     try {
       setIsLoading(true);
       const res = await fetch(`${backendUrl}/api/of-gc/chart?instrument=${instrument}&date=${selectedDate}&minutes=${interval}&priceStep=${priceStep}`);
@@ -123,6 +158,7 @@ export const OfGcContainer: React.FC = () => {
 
   // Fetch validation report
   const fetchAuditData = async () => {
+    if (!backendUrl) return;
     try {
       const res = await fetch(`${backendUrl}/api/of-gc/validate?instrument=${instrument}&date=${selectedDate}&minutes=${interval}&priceStep=${priceStep}`);
       if (res.ok) {
@@ -136,6 +172,7 @@ export const OfGcContainer: React.FC = () => {
 
   // 4-second refresh cycle matching source
   useEffect(() => {
+    if (!backendUrl) return;
     if (viewMode === 'matrix') {
       fetchChartData();
       const timer = window.setInterval(fetchChartData, 4000);
@@ -145,12 +182,14 @@ export const OfGcContainer: React.FC = () => {
       const timer = window.setInterval(fetchAuditData, 5000);
       return () => window.clearInterval(timer);
     }
-  }, [viewMode, instrument, selectedDate, interval, priceStep]);
+  }, [backendUrl, viewMode, instrument, selectedDate, interval, priceStep]);
 
   // Initial load
   useEffect(() => {
-    fetchAuditData();
-  }, []);
+    if (backendUrl) {
+      fetchAuditData();
+    }
+  }, [backendUrl]);
 
   const handleReloadIframe = () => {
     if (iframeRef.current) {
@@ -564,19 +603,25 @@ export const OfGcContainer: React.FC = () => {
                 </button>
               </div>
             )}
-            <iframe
-              ref={iframeRef}
-              src={portalUrl}
-              key={portalUrl}
-              title="OF GC Live Orderflow Portal"
-              style={{
-                width: '100%',
-                flex: 1,
-                border: 'none',
-                backgroundColor: '#0c0e12'
-              }}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-            />
+            {portalUrl ? (
+              <iframe
+                ref={iframeRef}
+                src={portalUrl}
+                key={portalUrl}
+                title="OF GC Live Orderflow Portal"
+                style={{
+                  width: '100%',
+                  flex: 1,
+                  border: 'none',
+                  backgroundColor: '#0c0e12'
+                }}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+              />
+            ) : (
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '13px' }}>
+                Connecting to live OF GC backend tunnel...
+              </div>
+            )}
           </div>
         )}
 
@@ -607,9 +652,28 @@ export const OfGcContainer: React.FC = () => {
                   <span style={{ color: '#64748b', marginRight: '6px' }}>Instrument:</span>
                   <strong style={{ color: '#38bdf8' }}>NIFTY Futures Continuous</strong>
                 </div>
-                <div>
-                  <span style={{ color: '#64748b', marginRight: '6px' }}>Date:</span>
-                  <span style={{ color: '#cbd5e1' }}>{selectedDate}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ color: '#64748b' }}>Date:</span>
+                  {availableDates.length > 0 ? (
+                    <select
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
+                      style={{
+                        backgroundColor: '#0f172a',
+                        color: '#cbd5e1',
+                        border: '1px solid #334155',
+                        borderRadius: '4px',
+                        padding: '2px 6px',
+                        fontSize: '11px'
+                      }}
+                    >
+                      {availableDates.map(d => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span style={{ color: '#cbd5e1' }}>{selectedDate}</span>
+                  )}
                 </div>
                 <div>
                   <span style={{ color: '#64748b', marginRight: '6px' }}>Step:</span>

@@ -34,13 +34,35 @@ function getStealthBrowserHeaders(remotePath, req) {
     'Sec-Fetch-Dest': isHtml ? 'document' : 'empty',
     'Sec-Fetch-Mode': isHtml ? 'navigate' : 'cors',
     'Sec-Fetch-Site': 'same-origin',
-    'Sec-Fetch-User': isHtml ? '?1' : undefined,
     'Referer': `https://${UPSTREAM_HOST}/?show`,
     'Origin': `https://${UPSTREAM_HOST}`,
     'Connection': 'keep-alive',
-    'Upgrade-Insecure-Requests': isHtml ? '1' : undefined,
+    ...(isHtml ? { 'Sec-Fetch-User': '?1', 'Upgrade-Insecure-Requests': '1' } : {}),
     ...(req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {})
   };
+}
+
+function getTodayIst() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+/**
+ * Apply safe CORS headers compatible with credentials & cross-origin Hugging Face / localhost
+ */
+function applySafeCorsHeaders(headers, req) {
+  const origin = req?.headers?.origin;
+  if (origin) {
+    headers['access-control-allow-origin'] = origin;
+    headers['access-control-allow-credentials'] = 'true';
+    headers['vary'] = headers['vary'] ? `${headers['vary']}, Origin` : 'Origin';
+  } else {
+    headers['access-control-allow-origin'] = '*';
+  }
+  headers['access-control-allow-methods'] = 'GET, POST, OPTIONS, PUT, DELETE';
+  headers['access-control-allow-headers'] = 'Origin, X-Requested-With, Content-Type, Accept, Authorization, bypass-tunnel-reminder';
+  delete headers['Access-Control-Allow-Origin'];
+  delete headers['Access-Control-Allow-Methods'];
+  delete headers['Access-Control-Allow-Headers'];
 }
 
 /**
@@ -53,7 +75,9 @@ function forwardToUpstream(remotePath, req, res, options = {}) {
   if (useCache && req.method === 'GET') {
     const cached = apiCache.get(remotePath);
     if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
-      res.writeHead(cached.statusCode, cached.headers);
+      const respHeaders = { ...cached.headers };
+      applySafeCorsHeaders(respHeaders, req);
+      res.writeHead(cached.statusCode, respHeaders);
       return res.end(cached.data);
     }
   }
@@ -79,14 +103,13 @@ function forwardToUpstream(remotePath, req, res, options = {}) {
     delete outHeaders['content-security-policy'];
     delete outHeaders['x-content-security-policy'];
     delete outHeaders['strict-transport-security'];
+    delete outHeaders['transfer-encoding'];
 
     if (contentTypeOverride) {
       outHeaders['content-type'] = contentTypeOverride;
     }
 
-    outHeaders['Access-Control-Allow-Origin'] = '*';
-    outHeaders['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS, PUT, DELETE';
-    outHeaders['Access-Control-Allow-Headers'] = '*';
+    applySafeCorsHeaders(outHeaders, req);
 
     // Handle Server-Sent Events (SSE)
     if (remoteRes.headers['content-type']?.includes('text/event-stream')) {
@@ -106,8 +129,8 @@ function forwardToUpstream(remotePath, req, res, options = {}) {
           const rawText = rawBuffer.toString('utf8');
           const transformed = transform(rawText, req);
           finalBuffer = Buffer.from(transformed, 'utf8');
-          outHeaders['content-length'] = finalBuffer.length;
         }
+        outHeaders['content-length'] = finalBuffer.length;
 
         // Cache response for deduplication
         if (useCache && req.method === 'GET' && remoteRes.statusCode === 200) {
@@ -115,7 +138,7 @@ function forwardToUpstream(remotePath, req, res, options = {}) {
             timestamp: Date.now(),
             data: finalBuffer,
             statusCode: remoteRes.statusCode,
-            headers: outHeaders
+            headers: { ...outHeaders }
           });
         }
 
@@ -220,12 +243,13 @@ export function setupOfGcRoutes(app) {
 
     if (assetCache.has(filename)) {
       const cached = assetCache.get(filename);
-      res.writeHead(200, {
+      const cachedHeaders = {
         'Content-Type': cached.contentType,
         'Content-Length': cached.buffer.length,
-        'Cache-Control': 'public, max-age=86400',
-        'Access-Control-Allow-Origin': '*'
-      });
+        'Cache-Control': 'public, max-age=86400'
+      };
+      applySafeCorsHeaders(cachedHeaders, req);
+      res.writeHead(200, cachedHeaders);
       return res.end(cached.buffer);
     }
 
@@ -263,38 +287,38 @@ export function setupOfGcRoutes(app) {
 
   router.get('/chart', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const defaultParams = queryString ? queryString : '?instrument=1&date=2026-11-30&minutes=5&priceStep=5';
+    const defaultParams = queryString ? queryString : `?instrument=1&date=${getTodayIst()}&minutes=5&priceStep=5`;
     forwardToUpstream(`/api/chart${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/ladder', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const defaultParams = queryString ? queryString : '?instrument=1&date=2026-11-30&minutes=5';
+    const defaultParams = queryString ? queryString : `?instrument=1&date=${getTodayIst()}&minutes=5`;
     forwardToUpstream(`/api/flow/ladder${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/options-flow', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const defaultParams = queryString ? queryString : '?date=2026-11-30&minutes=5';
+    const defaultParams = queryString ? queryString : `?date=${getTodayIst()}&minutes=5`;
     forwardToUpstream(`/api/options/flow${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/options-strikes', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const defaultParams = queryString ? queryString : '?date=2026-11-30';
+    const defaultParams = queryString ? queryString : `?date=${getTodayIst()}`;
     forwardToUpstream(`/api/options/strikes${defaultParams}`, req, res, { useCache: true });
   });
 
   router.get('/strategy-debates', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
-    const defaultParams = queryString ? queryString : '?date=2026-11-30';
+    const defaultParams = queryString ? queryString : `?date=${getTodayIst()}`;
     forwardToUpstream(`/api/strategy-debates${defaultParams}`, req, res, { useCache: true });
   });
 
   // 6. Data Validation Endpoint
   router.get('/validate', async (req, res) => {
     const instrument = req.query.instrument || '1';
-    const date = req.query.date || '2026-11-30';
+    const date = req.query.date || getTodayIst();
     const minutes = req.query.minutes || '5';
     const priceStep = req.query.priceStep || '5';
 
