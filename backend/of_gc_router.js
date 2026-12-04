@@ -219,6 +219,189 @@ export function setupOfGcRoutes(app) {
     pingReq.end();
   });
 
+const PORTAL_PROFILES_ENHANCEMENT = `
+<style id="tg-profiles-expand-style">
+  html.tg-sp-expanded .session-profiles,
+  html.tg-sp-expanded .session-profiles.sp-three-columns {
+    height: auto !important;
+    max-height: none !important;
+    min-height: 560px !important;
+    overflow: visible !important;
+  }
+  html.tg-sp-expanded .session-profiles .sp-table {
+    flex: none !important;
+    overflow-y: visible !important;
+    overflow-x: auto !important;
+    max-height: none !important;
+  }
+  html.tg-sp-expanded .session-profiles .sp-row {
+    min-height: 16px !important;
+    flex: 0 0 16px !important;
+  }
+  html.tg-sp-fullview .session-profiles,
+  html.tg-sp-fullview .session-profiles.sp-three-columns {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+    z-index: 99999 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background: var(--panel, #14171d) !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+  html.tg-sp-fullview .session-profiles .sp-table {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow: auto !important;
+  }
+  html.tg-sp-fullview .session-profiles .sp-grid {
+    min-height: 100% !important;
+  }
+  .tg-sp-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font: 600 11px var(--mono, monospace);
+    cursor: pointer;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+  }
+  .tg-sp-btn:hover {
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+  .tg-sp-btn.active {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+  .tg-sp-btn.fullview.active {
+    background: #d97706;
+    border-color: #f59e0b;
+    color: #ffffff;
+  }
+</style>
+<script id="tg-profiles-expand-script">
+(function() {
+  var expanded = false;
+  var fullview = false;
+  var lastPostedFullview = null;
+
+  function applyClasses() {
+    var wantExpanded = expanded && !fullview;
+    if (document.documentElement.classList.contains('tg-sp-expanded') !== wantExpanded) {
+      document.documentElement.classList.toggle('tg-sp-expanded', wantExpanded);
+    }
+    if (document.documentElement.classList.contains('tg-sp-fullview') !== fullview) {
+      document.documentElement.classList.toggle('tg-sp-fullview', fullview);
+    }
+    document.querySelectorAll('.tg-sp-btn.expand-rows').forEach(function(btn) {
+      var label = wantExpanded ? '⊟ Collapse Rows' : '⤢ Expand All Rows';
+      if (btn.classList.contains('active') !== wantExpanded) {
+        btn.classList.toggle('active', wantExpanded);
+      }
+      if (btn.textContent !== label) {
+        btn.textContent = label;
+      }
+    });
+    document.querySelectorAll('.tg-sp-btn.fullview').forEach(function(btn) {
+      var label = fullview ? '✕ Exit Full View' : '⛶ Complete View';
+      if (btn.classList.contains('active') !== fullview) {
+        btn.classList.toggle('active', fullview);
+      }
+      if (btn.textContent !== label) {
+        btn.textContent = label;
+      }
+    });
+    if (lastPostedFullview !== fullview) {
+      lastPostedFullview = fullview;
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'TG_OF_GC_PROFILES_FULLVIEW', active: fullview }, '*');
+        }
+      } catch (e) {}
+    }
+  }
+
+  function injectControls() {
+    var headers = document.querySelectorAll('.session-profiles .sp-header .sp-controls');
+    var injected = false;
+    headers.forEach(function(ctrl) {
+      if (ctrl.querySelector('.tg-sp-btn-wrap')) return;
+      var wrap = document.createElement('span');
+      wrap.className = 'tg-sp-btn-wrap';
+      wrap.style.display = 'inline-flex';
+      wrap.style.alignItems = 'center';
+      wrap.style.gap = '6px';
+
+      var expandBtn = document.createElement('button');
+      expandBtn.type = 'button';
+      expandBtn.className = 'tg-sp-btn expand-rows';
+      expandBtn.textContent = (expanded && !fullview) ? '⊟ Collapse Rows' : '⤢ Expand All Rows';
+      expandBtn.title = 'Expand profile section vertically to view all price rows without scrolling';
+      expandBtn.onclick = function() {
+        fullview = false;
+        expanded = !expanded;
+        applyClasses();
+      };
+
+      var fullBtn = document.createElement('button');
+      fullBtn.type = 'button';
+      fullBtn.className = 'tg-sp-btn fullview';
+      fullBtn.textContent = fullview ? '✕ Exit Full View' : '⛶ Complete View';
+      fullBtn.title = 'Expand Profiles section to full complete screen view (Esc to exit)';
+      fullBtn.onclick = function() {
+        fullview = !fullview;
+        applyClasses();
+      };
+
+      wrap.appendChild(expandBtn);
+      wrap.appendChild(fullBtn);
+      ctrl.appendChild(wrap);
+      injected = true;
+    });
+    if (injected) {
+      applyClasses();
+    }
+  }
+
+  window.addEventListener('message', function(ev) {
+    if (!ev || !ev.data) return;
+    if (ev.data.type === 'TG_OF_GC_SET_PROFILES_FULLVIEW') {
+      fullview = Boolean(ev.data.active);
+      applyClasses();
+    } else if (ev.data.type === 'TG_OF_GC_SET_PROFILES_EXPANDED') {
+      fullview = false;
+      expanded = Boolean(ev.data.active);
+      applyClasses();
+    }
+  });
+
+  window.addEventListener('keydown', function(ev) {
+    if (ev.key === 'Escape' && fullview) {
+      fullview = false;
+      applyClasses();
+    }
+  });
+
+  if (document.body) {
+    injectControls();
+  } else {
+    document.addEventListener('DOMContentLoaded', injectControls);
+  }
+  setInterval(injectControls, 600);
+})();
+</script>
+`;
+
   // 2. Portal HTML (Exact 1:1 Live Mirror)
   router.get('/portal', (req, res) => {
     const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '?show';
@@ -227,9 +410,12 @@ export function setupOfGcRoutes(app) {
     forwardToUpstream(remotePath, req, res, {
       contentTypeOverride: 'text/html; charset=utf-8',
       transform: (html) => {
-        return html
+        const rewritten = html
           .replace(/src="\/assets\//g, 'src="/api/of-gc/portal/assets/')
           .replace(/href="\/assets\//g, 'href="/api/of-gc/portal/assets/');
+        return rewritten.includes('</body>')
+          ? rewritten.replace('</body>', `${PORTAL_PROFILES_ENHANCEMENT}</body>`)
+          : `${rewritten}${PORTAL_PROFILES_ENHANCEMENT}`;
       }
     });
   });

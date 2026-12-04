@@ -82,6 +82,7 @@ export const OfGcContainer: React.FC = () => {
   
   // Option to Expand Profiles (Volume Profile, Delta Profile, TPO Market Profile)
   const [expandProfiles, setExpandProfiles] = useState<boolean>(false);
+  const [isProfilesFullView, setIsProfilesFullView] = useState<boolean>(false);
   const [profileColumnMode, setProfileColumnMode] = useState<'both' | 'volume' | 'delta'>('both');
 
   // Data for Native Footprint Matrix
@@ -100,6 +101,28 @@ export const OfGcContainer: React.FC = () => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const [backendUrl, setBackendUrl] = useState<string>(() => getBackendHttpUrlSync() || '');
+
+  // Listen for profile full-view toggle messages from inside the embedded OF GC portal iframe
+  useEffect(() => {
+    const handleMessage = (ev: MessageEvent) => {
+      if (ev?.data?.type === 'TG_OF_GC_PROFILES_FULLVIEW') {
+        setIsProfilesFullView(Boolean(ev.data.active));
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  const triggerPortalProfilesMode = (mode: 'fullview' | 'expanded', active: boolean) => {
+    try {
+      if (iframeRef.current?.contentWindow) {
+        iframeRef.current.contentWindow.postMessage(
+          { type: mode === 'fullview' ? 'TG_OF_GC_SET_PROFILES_FULLVIEW' : 'TG_OF_GC_SET_PROFILES_EXPANDED', active },
+          '*'
+        );
+      }
+    } catch (e) {}
+  };
 
   // Resolve active backend URL asynchronously (handles Hugging Face static host -> Cloudflare/LT tunnel)
   useEffect(() => {
@@ -323,17 +346,21 @@ export const OfGcContainer: React.FC = () => {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        width: '100%',
-        height: isFullscreen ? '100vh' : 'calc(100vh - 120px)',
+        position: isProfilesFullView ? 'fixed' : 'relative',
+        inset: isProfilesFullView ? 0 : undefined,
+        zIndex: isProfilesFullView ? 9999 : undefined,
+        width: isProfilesFullView ? '100vw' : '100%',
+        height: (isFullscreen || isProfilesFullView) ? '100vh' : 'calc(100vh - 120px)',
         backgroundColor: '#0c0e12',
         color: '#e2e8f0',
         fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace',
         overflow: 'hidden',
         boxSizing: 'border-box',
-        border: '1px solid #1e293b'
+        border: isProfilesFullView ? 'none' : '1px solid #1e293b'
       }}
     >
-      {/* 1. Header Toolbar */}
+      {/* 1. Header Toolbar (hidden when Profiles Complete View covers entire window) */}
+      {!isProfilesFullView && (
       <div 
         style={{
           display: 'flex',
@@ -564,6 +591,7 @@ export const OfGcContainer: React.FC = () => {
           </button>
         </div>
       </div>
+      )}
 
       {/* 2. Main Content Area */}
       <div style={{ flex: 1, position: 'relative', overflow: 'hidden', display: 'flex' }}>
@@ -571,7 +599,7 @@ export const OfGcContainer: React.FC = () => {
         {/* VIEW 1: 1:1 Live Portal Mirror (Compact or Expanded with Profiles Workspace) */}
         {viewMode === 'portal' && (
           <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-            {expandProfiles && (
+            {expandProfiles && !isProfilesFullView && (
               <div style={{
                 padding: '6px 14px',
                 backgroundColor: 'rgba(217, 119, 6, 0.15)',
@@ -584,23 +612,43 @@ export const OfGcContainer: React.FC = () => {
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <BarChart3 size={14} />
-                  <span><strong>Full Workspace Mode Active:</strong> Expanded Session Profiles, Delta Profiles, and Market Profiles available in the workspace drawer below.</span>
+                  <span><strong>Full Workspace Mode Active:</strong> Expanded Session Profiles, Delta Profiles, and Market Profiles available below — use <strong>⤢ Expand All Rows</strong> or <strong>⛶ Complete View</strong> inside Profiles to view all rows.</span>
                 </div>
-                <button
-                  onClick={() => setExpandProfiles(false)}
-                  style={{
-                    backgroundColor: 'transparent',
-                    border: '1px solid #d97706',
-                    color: '#fbbf24',
-                    borderRadius: '3px',
-                    padding: '2px 8px',
-                    cursor: 'pointer',
-                    fontSize: '10px',
-                    fontWeight: 600
-                  }}
-                >
-                  Return to Compact (?show)
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <button
+                    onClick={() => triggerPortalProfilesMode('fullview', true)}
+                    style={{
+                      backgroundColor: '#d97706',
+                      border: '1px solid #f59e0b',
+                      color: '#ffffff',
+                      borderRadius: '3px',
+                      padding: '2px 8px',
+                      cursor: 'pointer',
+                      fontSize: '10px',
+                      fontWeight: 700
+                    }}
+                  >
+                    ⛶ Complete Profile View
+                  </button>
+                  <button
+                    onClick={() => {
+                      setIsProfilesFullView(false);
+                      setExpandProfiles(false);
+                    }}
+                    style={{
+                      backgroundColor: 'transparent',
+                      border: '1px solid #d97706',
+                      color: '#fbbf24',
+                      borderRadius: '3px',
+                      padding: '2px 8px',
+                      cursor: 'pointer',
+                      fontSize: '10px',
+                      fontWeight: 600
+                    }}
+                  >
+                    Return to Compact (?show)
+                  </button>
+                </div>
               </div>
             )}
             {portalUrl ? (
