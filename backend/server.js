@@ -5538,19 +5538,34 @@ export async function syncRealLiveQuotesForManualTrades() {
       const optInfo = parseOptionSymbol(sym);
 
       if (optInfo) {
-        // Resolve underlying token (e.g. NIFTY, BANKNIFTY, MIDCAPNIFTY, RELIANCE, VEDL, CRUDEOIL)
-        const underResolved = await angelOneBridge.resolveSymbolToken(optInfo.underlying);
-        if (underResolved && underResolved.symboltoken) {
+        // First try resolving the exact option contract directly on NFO/MCX (e.g. BAJFINANCE29DEC261060CE -> token 85887)
+        const directOptResolved = await angelOneBridge.resolveSymbolToken(sym);
+        if (directOptResolved && directOptResolved.symboltoken && (directOptResolved.exchange === 'NFO' || directOptResolved.exchange === 'MCX')) {
           tradeMetaMap[trade.id] = {
-            exchange: underResolved.exchange,
-            token: underResolved.symboltoken,
-            isOption: true,
-            optInfo,
+            exchange: directOptResolved.exchange,
+            token: directOptResolved.symboltoken,
+            isOption: false,
             trade
           };
-          if (!exchangeTokens[underResolved.exchange]) exchangeTokens[underResolved.exchange] = [];
-          if (!exchangeTokens[underResolved.exchange].includes(underResolved.symboltoken)) {
-            exchangeTokens[underResolved.exchange].push(underResolved.symboltoken);
+          if (!exchangeTokens[directOptResolved.exchange]) exchangeTokens[directOptResolved.exchange] = [];
+          if (!exchangeTokens[directOptResolved.exchange].includes(directOptResolved.symboltoken)) {
+            exchangeTokens[directOptResolved.exchange].push(directOptResolved.symboltoken);
+          }
+        } else {
+          // Fallback: resolve underlying token (e.g. NIFTY, BANKNIFTY, MIDCAPNIFTY, RELIANCE, VEDL, CRUDEOIL)
+          const underResolved = await angelOneBridge.resolveSymbolToken(optInfo.underlying);
+          if (underResolved && underResolved.symboltoken) {
+            tradeMetaMap[trade.id] = {
+              exchange: underResolved.exchange,
+              token: underResolved.symboltoken,
+              isOption: true,
+              optInfo,
+              trade
+            };
+            if (!exchangeTokens[underResolved.exchange]) exchangeTokens[underResolved.exchange] = [];
+            if (!exchangeTokens[underResolved.exchange].includes(underResolved.symboltoken)) {
+              exchangeTokens[underResolved.exchange].push(underResolved.symboltoken);
+            }
           }
         }
       } else {

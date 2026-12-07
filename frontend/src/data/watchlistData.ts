@@ -32,6 +32,11 @@ export const WATCHLIST_DATA: Record<string, WatchlistItem[]> = {
     "price": 13580
   },
   {
+    "symbol": "NFO:BAJFINANCE29DEC261060CE",
+    "name": "BAJFINANCE 29DEC26 1060 CE",
+    "price": 24
+  },
+  {
     "symbol": "NSE:AARTIIND1!",
     "name": "AARTI IND FUT",
     "price": 480

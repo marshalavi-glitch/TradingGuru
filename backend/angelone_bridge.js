@@ -233,6 +233,10 @@ export const ANGEL_SYMBOL_MAP = {
   'BAJFINANCE': { exchange: 'NSE', symboltoken: '317', tradingsymbol: 'BAJFINANCE-EQ' },
   'NSE:BAJFINANCE1!': { exchange: 'NSE', symboltoken: '317', tradingsymbol: 'BAJFINANCE-EQ' },
   'BAJFINANCE FUT': { exchange: 'NSE', symboltoken: '317', tradingsymbol: 'BAJFINANCE-EQ' },
+  'NFO:BAJFINANCE29DEC261060CE': { exchange: 'NFO', symboltoken: '85887', tradingsymbol: 'BAJFINANCE29DEC261060CE' },
+  'BAJFINANCE29DEC261060CE': { exchange: 'NFO', symboltoken: '85887', tradingsymbol: 'BAJFINANCE29DEC261060CE' },
+  'BAJFINANCE 29DEC26 1060 CE': { exchange: 'NFO', symboltoken: '85887', tradingsymbol: 'BAJFINANCE29DEC261060CE' },
+  'NSE:BAJFINANCE 29DEC26 1060 CE': { exchange: 'NFO', symboltoken: '85887', tradingsymbol: 'BAJFINANCE29DEC261060CE' },
 
   'NSE:BHARTIARTL': { exchange: 'NSE', symboltoken: '10604', tradingsymbol: 'BHARTIARTL-EQ' },
   'BHARTIARTL': { exchange: 'NSE', symboltoken: '10604', tradingsymbol: 'BHARTIARTL-EQ' },
@@ -760,14 +764,15 @@ export class AngelOneBridge {
     }
 
     // Auto-detect derivative / option / futures contracts for NFO exchange
-    const isOptionContract = clean.endsWith('CE') || clean.endsWith('PE') || clean.includes(' CE') || clean.includes(' PE');
-    const isFutureContract = (clean.endsWith('FUT') || clean.includes('FUT')) && !clean.endsWith('1!');
+    const compactClean = clean.replace(/\s+/g, '');
+    const isOptionContract = /(CE|PE)$/i.test(compactClean) || clean.includes(' CE') || clean.includes(' PE');
+    const isFutureContract = (compactClean.endsWith('FUT') || clean.includes('FUT')) && !clean.endsWith('1!');
     if ((isOptionContract || isFutureContract) && exchange === 'NSE') {
       exchange = 'NFO';
     }
 
     // Extract underlying symbol for NFO/MCX derivative contracts (e.g. RELIANCE27OCT26FUT -> RELIANCE)
-    const derivMatch = clean.match(/^([A-Z0-9]+?)(?:\d{2}[A-Z]{3}\d{2})/);
+    const derivMatch = compactClean.match(/^([A-Z0-9]+?)(?:\d{2}[A-Z]{3}\d{2})/);
     const underlyingSymbol = derivMatch ? derivMatch[1] : null;
 
     // Strip futures suffixes e.g. 1!, !, .FUT, FUT, -FUT
@@ -789,19 +794,23 @@ export class AngelOneBridge {
 
     // Check variations in built-in map
     if (ANGEL_SYMBOL_MAP[clean]) return ANGEL_SYMBOL_MAP[clean];
+    if (ANGEL_SYMBOL_MAP[compactClean]) return ANGEL_SYMBOL_MAP[compactClean];
     if (ANGEL_SYMBOL_MAP[`${exchange}:${clean}`]) return ANGEL_SYMBOL_MAP[`${exchange}:${clean}`];
+    if (ANGEL_SYMBOL_MAP[`${exchange}:${compactClean}`]) return ANGEL_SYMBOL_MAP[`${exchange}:${compactClean}`];
     if (ANGEL_SYMBOL_MAP[stripped]) return ANGEL_SYMBOL_MAP[stripped];
     if (ANGEL_SYMBOL_MAP[`${exchange}:${stripped}`]) return ANGEL_SYMBOL_MAP[`${exchange}:${stripped}`];
 
     // 2. Check dynamic tokenCache
     if (this.tokenCache[clean]) return this.tokenCache[clean];
+    if (this.tokenCache[compactClean]) return this.tokenCache[compactClean];
     if (this.tokenCache[`${exchange}:${clean}`]) return this.tokenCache[`${exchange}:${clean}`];
+    if (this.tokenCache[`${exchange}:${compactClean}`]) return this.tokenCache[`${exchange}:${compactClean}`];
     if (this.tokenCache[stripped]) return this.tokenCache[stripped];
     if (this.tokenCache[`${exchange}:${stripped}`]) return this.tokenCache[`${exchange}:${stripped}`];
 
     // Check presets list (5000+ cached tokens)
     if (Array.isArray(this.presetsList)) {
-      const pMatch = this.presetsList.find(p => p.value === clean || p.value === `${exchange}:${stripped}` || p.value === stripped || p.symboltoken === clean);
+      const pMatch = this.presetsList.find(p => p.value === clean || p.value === compactClean || p.value === `${exchange}:${stripped}` || p.value === stripped || p.symboltoken === clean);
       if (pMatch && (pMatch.token || pMatch.symboltoken)) {
         const tok = String(pMatch.token || pMatch.symboltoken);
         const resolved = {
@@ -810,6 +819,7 @@ export class AngelOneBridge {
           tradingsymbol: pMatch.label || pMatch.tradingsymbol || clean
         };
         this.tokenCache[clean] = resolved;
+        this.tokenCache[compactClean] = resolved;
         this.tokenCache[`${exchange}:${clean}`] = resolved;
         return resolved;
       }
@@ -817,7 +827,9 @@ export class AngelOneBridge {
 
     // 3. Search via Angel One searchScrip API
     try {
-      const searchTarget = underlyingSymbol || stripped || clean;
+      const searchTarget = (isOptionContract || (isFutureContract && /\d{2}[A-Z]{3}\d{2}/.test(compactClean)))
+        ? compactClean
+        : (underlyingSymbol || stripped || clean);
       const res = await this.autoRecover(async () => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 3500);
@@ -837,15 +849,17 @@ export class AngelOneBridge {
       if (res && res.status && Array.isArray(res.data) && res.data.length > 0) {
         // Priority to exact match, or FUT if future, or option contract if NFO, or -EQ if equity
         const match = (exchange === 'MCX')
-          ? (res.data.find(d => d.tradingsymbol === clean) ||
+          ? (res.data.find(d => d.tradingsymbol === compactClean || d.tradingsymbol === clean) ||
              res.data.find(d => d.tradingsymbol?.endsWith('FUT') && !d.symboltoken?.includes(' ')) ||
              res.data[0])
           : (exchange === 'NFO')
-          ? (res.data.find(d => d.tradingsymbol === clean) ||
-             res.data.find(d => clean.includes('FUT') && d.tradingsymbol?.endsWith('FUT') && !d.symboltoken?.includes(' ')) ||
-             res.data.find(d => d.tradingsymbol?.includes(clean)) ||
-             res.data.find(d => d.tradingsymbol?.startsWith(searchTarget)) ||
-             res.data[0])
+          ? (isOptionContract
+              ? (res.data.find(d => d.tradingsymbol === compactClean) || res.data.find(d => d.tradingsymbol?.replace(/\s+/g, '') === compactClean))
+              : (res.data.find(d => d.tradingsymbol === compactClean || d.tradingsymbol === clean) ||
+                 res.data.find(d => clean.includes('FUT') && d.tradingsymbol?.endsWith('FUT') && !d.symboltoken?.includes(' ')) ||
+                 res.data.find(d => d.tradingsymbol?.includes(compactClean)) ||
+                 res.data.find(d => d.tradingsymbol?.startsWith(searchTarget)) ||
+                 res.data[0]))
           : (res.data.find(d => d.tradingsymbol === `${searchTarget}-EQ`) ||
              res.data.find(d => d.tradingsymbol === clean) ||
              res.data.find(d => d.tradingsymbol?.startsWith(searchTarget)) ||
@@ -858,10 +872,12 @@ export class AngelOneBridge {
             tradingsymbol: match.tradingsymbol
           };
           this.tokenCache[clean] = resolved;
+          this.tokenCache[compactClean] = resolved;
           this.tokenCache[`${exchange}:${clean}`] = resolved;
+          this.tokenCache[`${exchange}:${compactClean}`] = resolved;
           this.tokenCache[match.tradingsymbol] = resolved;
           this.tokenCache[`${exchange}:${match.tradingsymbol}`] = resolved;
-          if (stripped) {
+          if (!isOptionContract && stripped) {
             this.tokenCache[stripped] = resolved;
             this.tokenCache[`${exchange}:${stripped}`] = resolved;
           }
@@ -878,6 +894,8 @@ export class AngelOneBridge {
   async searchScrips(query) {
     if (!query || !query.trim()) return [];
     const q = query.trim().toUpperCase().replace(/^(NSE|BSE|NFO|MCX):/, '');
+    const qNoSpaces = q.replace(/\s+/g, '');
+    const isOptionQuery = /(CE|PE)\b/i.test(q) || /\d{2}[A-Z]{3}\d{2}/.test(qNoSpaces) || /\s+\d{3,5}$/.test(q);
     const results = [];
     const seen = new Set();
 
@@ -886,7 +904,7 @@ export class AngelOneBridge {
       for (const item of this.presetsList) {
         if (!item.value || !item.label) continue;
         const cleanVal = item.value.replace(/^(NSE|BSE|NFO|MCX):/, '');
-        if (cleanVal.includes(q) || item.label.toUpperCase().includes(q)) {
+        if (cleanVal.includes(q) || cleanVal.includes(qNoSpaces) || item.label.toUpperCase().includes(q)) {
           if (!seen.has(item.value)) {
             seen.add(item.value);
             results.push(item);
@@ -897,24 +915,27 @@ export class AngelOneBridge {
 
     // 2. Check built-in ANGEL_SYMBOL_MAP
     for (const [key, item] of Object.entries(ANGEL_SYMBOL_MAP)) {
-      if (key.includes(q) || (item.tradingsymbol && item.tradingsymbol.toUpperCase().includes(q))) {
+      if (key.includes(q) || key.includes(qNoSpaces) || (item.tradingsymbol && (item.tradingsymbol.toUpperCase().includes(q) || item.tradingsymbol.toUpperCase().includes(qNoSpaces)))) {
         const cleanSym = item.tradingsymbol.replace(/-EQ$/, '');
         const val = `${item.exchange}:${cleanSym}`;
         if (!seen.has(val)) {
           seen.add(val);
+          const isOpt = /(CE|PE)$/i.test(item.tradingsymbol);
           results.push({
             value: val,
             label: `${item.tradingsymbol} (${item.exchange})`,
-            type: item.tradingsymbol.includes('FUT') || key.includes('1!') ? 'futures' : (item.tradingsymbol.includes('Nifty') || item.tradingsymbol.includes('SENSEX') || item.tradingsymbol.includes('BANKEX') ? 'index' : 'stock'),
+            type: isOpt ? 'options' : (item.tradingsymbol.includes('FUT') || key.includes('1!') ? 'futures' : (item.tradingsymbol.includes('Nifty') || item.tradingsymbol.includes('SENSEX') || item.tradingsymbol.includes('BANKEX') ? 'index' : 'stock')),
             exchange: item.exchange
           });
         }
       }
     }
 
-    // 3. Query Angel One searchScrip API only if local presets and symbol map have no results
-    if (results.length === 0 && this.isLoggedIn) {
+    // 3. Query Angel One searchScrip API when no local match exists (or option search has no cached option hit)
+    const hasOptionHit = results.some(r => r.type === 'options');
+    if ((results.length === 0 || (isOptionQuery && !hasOptionHit)) && this.isLoggedIn) {
       try {
+        const apiQuery = isOptionQuery ? qNoSpaces : q;
         const isCommodity = ['CRUDE', 'GOLD', 'SILVER', 'NATURAL', 'COPPER', 'ZINC', 'MCX'].some(c => q.includes(c));
         const tasks = [
           this.autoRecover(async () => {
@@ -925,7 +946,7 @@ export class AngelOneBridge {
                 method: 'POST',
                 headers: this.getHeaders(),
                 signal: controller.signal,
-                body: JSON.stringify({ exchange: 'NSE', searchscrip: q })
+                body: JSON.stringify({ exchange: 'NSE', searchscrip: apiQuery })
               });
               return await this.parseResponse(r);
             } finally {
@@ -941,7 +962,7 @@ export class AngelOneBridge {
                 method: 'POST',
                 headers: this.getHeaders(),
                 signal: controller.signal,
-                body: JSON.stringify({ exchange: 'NFO', searchscrip: q })
+                body: JSON.stringify({ exchange: 'NFO', searchscrip: apiQuery })
               });
               return await this.parseResponse(r);
             } finally {
@@ -960,7 +981,7 @@ export class AngelOneBridge {
                   method: 'POST',
                   headers: this.getHeaders(),
                   signal: controller.signal,
-                  body: JSON.stringify({ exchange: 'MCX', searchscrip: q })
+                  body: JSON.stringify({ exchange: 'MCX', searchscrip: apiQuery })
                 });
                 return await this.parseResponse(r);
               } finally {
@@ -975,14 +996,33 @@ export class AngelOneBridge {
         // Process NFO Futures & Options
         const nfoItems = nfoRes?.data || [];
         const nfoFutures = [];
+        const nfoOptions = [];
         for (const item of nfoItems) {
           if (!item.tradingsymbol || !item.symboltoken) continue;
-          // Filter single-month clean futures (exclude calendar spreads with spaces in token or multiple expiry dates)
           const isSingleMonthFuture = item.tradingsymbol.endsWith('FUT') &&
                                      !item.symboltoken.includes(' ') &&
                                      (item.tradingsymbol.match(/[0-9]{2}[A-Z]{3}[0-9]{2}/g) || []).length <= 1;
+          const isOption = /(CE|PE)$/i.test(item.tradingsymbol) && !item.symboltoken.includes(' ');
           if (isSingleMonthFuture) {
             nfoFutures.push(item);
+          } else if (isOption) {
+            nfoOptions.push(item);
+          }
+        }
+
+        // Cache tokens & add NFO options
+        for (const item of nfoOptions) {
+          const val = `NFO:${item.tradingsymbol}`;
+          if (!seen.has(val)) {
+            seen.add(val);
+            this.tokenCache[val] = { exchange: 'NFO', symboltoken: String(item.symboltoken), tradingsymbol: item.tradingsymbol };
+            this.tokenCache[item.tradingsymbol] = { exchange: 'NFO', symboltoken: String(item.symboltoken), tradingsymbol: item.tradingsymbol };
+            results.push({
+              value: val,
+              label: `${item.tradingsymbol} (Option)`,
+              type: 'options',
+              exchange: 'NFO'
+            });
           }
         }
 
