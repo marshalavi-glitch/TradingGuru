@@ -8,7 +8,6 @@ import { calculateMatrixSeriesData, type MatrixSeriesData } from '../utils/matri
 import { filterMarketHoursCandles } from '../utils/marketHours';
 import { useTheme } from '../context/ThemeContext';
 import { Loader2 } from 'lucide-react';
-import { isUserAdmin, getStoredAuthUser } from './LoginScreen';
 
 interface HomeContainerProps {
   currentSymbol?: string;
@@ -154,11 +153,7 @@ export const HomeContainer: React.FC<HomeContainerProps> = ({
     };
   }, [leftSymbol, leftTimeframe]);
 
-  const isAdmin = useMemo(() => {
-    return isUserAdmin(authUser || (typeof window !== 'undefined' ? getStoredAuthUser() : null));
-  }, [authUser]);
-
-  const leftMatrixData = isAdmin ? calculateMatrixSeriesData(leftCandles, leftTimeframe, leftMatrixHistory) : null;
+  const leftMatrixData = calculateMatrixSeriesData(leftCandles, leftTimeframe, leftMatrixHistory);
 
   return (
     <div style={{

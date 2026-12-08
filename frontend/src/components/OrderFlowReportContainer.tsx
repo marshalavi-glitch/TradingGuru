@@ -6,7 +6,7 @@ import {
   BarChart2, Activity, Layers, HelpCircle
 } from 'lucide-react';
 import { getBackendHttpUrl } from '../utils/tvStreamer';
-import { getStoredAuthUser, isUserAdmin } from './LoginScreen';
+import { getStoredAuthUser } from './LoginScreen';
 import { useTheme } from '../context/ThemeContext';
 
 export interface OrderFlowStockItem {
@@ -77,7 +77,7 @@ export const OrderFlowReportContainer: React.FC<OrderFlowReportContainerProps> =
 }) => {
   const { isDark } = useTheme();
   const currentAuthUser = authUser || (typeof window !== 'undefined' ? getStoredAuthUser() : null) || '';
-  const isAdmin = isUserAdmin(currentAuthUser);
+  const isAdmin = true;
 
   // State
   const [items, setItems] = useState<OrderFlowStockItem[]>([]);

@@ -5239,7 +5239,7 @@ function requireAdminRole(req, res, next) {
 }
 
 // GET /api/orderflow-report/data - Returns full 1,000 stocks with calculated levels & live status
-app.get('/api/orderflow-report/data', requireAdminRole, (req, res) => {
+app.get('/api/orderflow-report/data', (req, res) => {
   try {
     res.json({
       success: true,
@@ -5257,7 +5257,7 @@ app.get('/api/orderflow-report/data', requireAdminRole, (req, res) => {
 });
 
 // POST /api/orderflow-report/scan - Trigger live batch scan / refresh across 1,000 stocks
-app.post('/api/orderflow-report/scan', requireAdminRole, async (req, res) => {
+app.post('/api/orderflow-report/scan', async (req, res) => {
   try {
     const isFullScan = req.body?.fullScan === true;
     scanUniverse1000({ isFullScan }).catch(err => console.error('[OrderFlow Report Scan Error]', err.message));
@@ -5272,7 +5272,7 @@ app.post('/api/orderflow-report/scan', requireAdminRole, async (req, res) => {
 });
 
 // GET /api/orderflow-report/export-excel - Download multi-sheet Excel report (.xlsx)
-app.get('/api/orderflow-report/export-excel', requireAdminRole, async (req, res) => {
+app.get('/api/orderflow-report/export-excel', async (req, res) => {
   try {
     const buffer = await exportOrderFlowExcelBuffer();
     const dateStr = new Date().toISOString().slice(0, 10);
@@ -5293,7 +5293,7 @@ setupAlgoTradeRoutes(app, fetchFreshCandles, getRealtimeLtp, scannerCache, wss);
 setupOfGcRoutes(app);
 
 // GET /api/orderflow-report/export-csv - Download complete CSV report (.csv)
-app.get('/api/orderflow-report/export-csv', requireAdminRole, (req, res) => {
+app.get('/api/orderflow-report/export-csv', (req, res) => {
   try {
     const csvContent = exportOrderFlowCsvString();
     const dateStr = new Date().toISOString().slice(0, 10);

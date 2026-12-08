@@ -9,7 +9,6 @@ import type { LevelAlert } from './RealtimeLevelAlertPopup';
 import { Bell, RotateCcw, Zap, AlertCircle, Wifi, WifiOff, Plus, Minus, Maximize2, Minimize2, Search, X, Loader2 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { isWithinMarketHours } from '../utils/marketHours';
-import { isUserAdmin, getStoredAuthUser } from './LoginScreen';
 
 interface ChartContainerProps {
   candles: Candle[];
@@ -135,9 +134,6 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
   authUser
 }) => {
   const { isDark } = useTheme();
-  const isAdmin = useMemo(() => {
-    return isUserAdmin(authUser || (typeof window !== 'undefined' ? getStoredAuthUser() : null));
-  }, [authUser]);
   const [candleStyle, setCandleStyle] = useState<'japanese' | 'heikin-ashi'>('japanese');
   const [showAdvPanel, setShowAdvPanel] = useState<boolean>(false);
   const [showMobileChartTools, setShowMobileChartTools] = useState<boolean>(false);
@@ -220,9 +216,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     currentSetupRef.current = setupKey;
   }, [setupKey, isGloballyManaged]);
 
-  // Real-time touch/cross detection against matrix trading levels (local fallback - Admin Only)
+  // Real-time touch/cross detection against matrix trading levels (local fallback)
   useEffect(() => {
-    if (!isAdmin || isGloballyManaged || alertsMuted || !candles || candles.length === 0 || !matrixSeriesData) return;
+    if (isGloballyManaged || alertsMuted || !candles || candles.length === 0 || !matrixSeriesData) return;
 
     const currentCandle = candles[candles.length - 1];
     const currentPrice = currentCandle.close;
@@ -362,10 +358,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     return symbol.replace('NSE:', '').replace('NFO:', '').replace('BSE:', '').replace('MCX:', '');
   }, [symbol]);
 
-  // Orderflow Levels (Marshall Matrix Engine) - Restricted strictly to Admin
+  // Orderflow Levels (Marshall Matrix Engine)
   const activeOrderflowLevels = useMemo(() => {
-    if (!isAdmin) return [];
-
     const currentPrice = (candles && candles.length > 0) ? candles[candles.length - 1].close : 0;
     const isMatrixCompatible = matrixSeriesData && matrixSeriesData.level1 && matrixSeriesData.level1.length > 0 &&
       currentPrice > 0 &&
@@ -407,7 +401,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       { key: 's5', price: s5, title: 'Target', color: '#f23645', labelColor: '#f23645', lineStyle: 'solid' as const, lineWidth: 1.5, hasExtension: false },
       { key: 's6', price: s6, title: 'Target', color: '#f23645', labelColor: '#f23645', lineStyle: 'solid' as const, lineWidth: 1.5, hasExtension: true, extensionColor: '#f23645' },
     ];
-  }, [isAdmin, matrixSeriesData, candles, timeframe, isDark]);
+  }, [matrixSeriesData, candles, timeframe, isDark]);
 
   const activeOrderflowLevelsRef = useRef(activeOrderflowLevels);
   activeOrderflowLevelsRef.current = activeOrderflowLevels;
@@ -679,7 +673,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
     });
     vwapSeriesRef.current = vwapSeries;
 
-    // Add Matrix Step Line Series with TradingView intraday level labels (Admin Only)
+    // Add Matrix Step Line Series with TradingView intraday level labels
     const colors = {
       target: '#ef4444',    // Red
       breakout: '#f97316',  // Orange
@@ -688,7 +682,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       buyRev: '#10b981'     // Green
     };
 
-    const matrixConfigs = isAdmin ? [
+    const matrixConfigs = [
       { color: colors.target,   title: 'Target' },
       { color: colors.target,   title: 'Target' },
       { color: colors.breakout, title: 'Breakout' },
@@ -699,7 +693,7 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
       { color: colors.breakout, title: 'Break Down' },
       { color: colors.target,   title: 'Target' },
       { color: colors.target,   title: 'Target' }
-    ] : [];
+    ];
 
     const matrixSeriesList = matrixConfigs.map((cfg) => {
       return chart.addLineSeries({
@@ -1082,9 +1076,9 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
         }
       }
 
-      // Set Matrix series data with strict deduplication & ascending time order (Admin Only)
+      // Set Matrix series data with strict deduplication & ascending time order
       if (matrixSeriesRef.current.length === 10) {
-        if (!isAdmin || !matrixSeriesData) {
+        if (!matrixSeriesData) {
           matrixSeriesRef.current.forEach(s => {
             try { s?.setData([]); } catch {}
           });
@@ -2259,8 +2253,8 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
           })()}
         </div>
 
-        {/* SVG Orderflow Levels Overlay matching TradingView media_1791133477061.png (Admin Only) */}
-        {isAdmin && orderflowLines.lines.length > 0 && (
+        {/* SVG Orderflow Levels Overlay matching TradingView media_1791133477061.png */}
+        {orderflowLines.lines.length > 0 && (
           <svg
             style={{
               position: 'absolute',
@@ -2356,26 +2350,24 @@ export const ChartContainer: React.FC<ChartContainerProps> = ({
           </div>
         </div>
 
-        {/* Bottom Right TradingView-style Indicator Badge (Admin Only) */}
-        {isAdmin && (
-          <div
-            style={{
-              position: 'absolute',
-              bottom: '36px',
-              right: '75px',
-              pointerEvents: 'none',
-              userSelect: 'none',
-              zIndex: 3,
-              fontWeight: '800',
-              fontSize: '11.5px',
-              letterSpacing: '1px',
-              color: '#ea580c',
-              textTransform: 'uppercase'
-            }}
-          >
-            ORDERFLOW LEVELS - MARSHALL
-          </div>
-        )}
+        {/* Bottom Right TradingView-style Indicator Badge */}
+        <div
+          style={{
+            position: 'absolute',
+            bottom: '36px',
+            right: '75px',
+            pointerEvents: 'none',
+            userSelect: 'none',
+            zIndex: 3,
+            fontWeight: '800',
+            fontSize: '11.5px',
+            letterSpacing: '1px',
+            color: '#ea580c',
+            textTransform: 'uppercase'
+          }}
+        >
+          ORDERFLOW LEVELS - MARSHALL
+        </div>
 
         {/* Interactive Floating Y-Axis Zoom & Scale Handle on Price Scale */}
         <div

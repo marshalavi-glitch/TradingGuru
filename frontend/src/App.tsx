@@ -657,12 +657,10 @@ function App() {
   const isAdmin = useMemo(() => isUserAdmin(authUser), [authUser]);
 
   const matrixSeriesData = useMemo(() => {
-    if (!isAdmin) return null;
     return calculateMatrixSeriesData(candles, timeframe, matrixHistory);
-  }, [isAdmin, candles, timeframe, matrixHistory]);
+  }, [candles, timeframe, matrixHistory]);
 
   // Global Real-time Candlestick Chart Level Alerts Engine & Calling Bell Synthesizer
-  // Active 24/7 across all dashboard tabs for Admin users only
   const {
     activeAlert: levelAlert,
     alertsMuted: levelAlertsMuted,
@@ -673,7 +671,7 @@ function App() {
     playCallingBellSound: triggerCallingBell
   } = useLevelAlerts({
     candles,
-    matrixSeriesData: isAdmin ? matrixSeriesData : null,
+    matrixSeriesData,
     symbol,
     timeframe
   });
